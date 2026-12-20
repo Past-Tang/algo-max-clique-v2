@@ -1,11 +1,13 @@
+from _functools import reduce
+from _operator import or_
 import gc
 
 gc.disable()
 try:
-    from posix import environ, listdir, fstat, open as _open, read as _read, write as _write, close as _close, _exit, O_RDONLY, O_WRONLY, O_CREAT, O_TRUNC
+    from posix import environ, listdir, open as _open, read as _read, write as _write, close as _close, _exit, O_RDONLY, O_WRONLY, O_CREAT, O_TRUNC
     _OB = 0
 except ImportError:
-    from nt import environ, listdir, fstat, open as _open, read as _read, write as _write, close as _close, _exit, O_RDONLY, O_WRONLY, O_CREAT, O_TRUNC, O_BINARY as _OB
+    from nt import environ, listdir, open as _open, read as _read, write as _write, close as _close, _exit, O_RDONLY, O_WRONLY, O_CREAT, O_TRUNC, O_BINARY as _OB
 
 _BITS = tuple(1 << i for i in range(65))
 _SH64 = tuple(i << 6 for i in range(64))
@@ -23,8 +25,8 @@ _TM = (
 
 
 def _build_edge_table(mn):
-    ss = tuple(map(str, range(mn)))
-    sp = tuple(s + " " for s in ss)
+    ss = tuple(str(i).encode() for i in range(mn))
+    sp = tuple(s + b" " for s in ss)
     p = [1 << i for i in range(mn * mn)]
     tbl = {}
     for u in range(mn):
@@ -110,10 +112,12 @@ def solve_graph(n, m, adj):
 
     non1 = alive ^ cur_adj[s1] ^ bits[s1]
     if non1:
+        tries = 4
         for v in ord0:
             if deg[v] < best:
                 break
-            if non1 & bits[v]:
+            bv = bits[v]
+            if non1 & bv:
                 cand = cur_adj[v]
                 if cand.bit_count() + 1 > best:
                     sz = 1
@@ -347,7 +351,7 @@ def solve_batch(raw):
             pos = end
         return ("\n".join(out) + "\n").encode("ascii")
 
-    lines = raw.decode("ascii").split("\n")
+    lines = raw.split(b"\n")
     g = int(lines[0])
     pos = 1
     hdrs = []
@@ -384,21 +388,29 @@ def solve_batch(raw):
                 adj[v] |= bits[u]
             out.append(str(solve_graph(n, m, adj)))
         else:
-            mat = sum(map(get, lines[s_i:e_i]))
+            mat = reduce(or_, map(get, lines[s_i:e_i]))
             adj = [(mat >> s) & msk for s in sh[:n]]
             out.append(str(solve_graph(n, m, adj)))
     return ("\n".join(out) + "\n").encode("ascii")
 
 
 def main():
-    in_d = environ.get("MAKEFUN_INPUT_DIR", "/input")
-    out_d = environ.get("MAKEFUN_OUTPUT_DIR", "/output")
+    in_d = environ.get("MAKEFUN_INPUT_DIR") or environ.get(b"MAKEFUN_INPUT_DIR") or "/input"
+    out_d = environ.get("MAKEFUN_OUTPUT_DIR") or environ.get(b"MAKEFUN_OUTPUT_DIR") or "/output"
+    if isinstance(in_d, bytes):
+        in_d = in_d.decode()
+    if isinstance(out_d, bytes):
+        out_d = out_d.decode()
     sep = "\\" if "\\" in in_d else "/"
     for fn in listdir(in_d):
         if fn.endswith(".in"):
             fd = _open(in_d + sep + fn, O_RDONLY | _OB)
-            sz = fstat(fd).st_size
-            raw = _read(fd, sz + 1) if sz else b""
+            raw = _read(fd, 262144)
+            if len(raw) == 262144:
+                more = _read(fd, 262144)
+                while more:
+                    raw += more
+                    more = _read(fd, 262144)
             _close(fd)
             ans = solve_batch(raw)
             fdo = _open(out_d + sep + fn[:-3] + ".out", O_WRONLY | O_CREAT | O_TRUNC | _OB, 0o644)
