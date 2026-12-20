@@ -1,5 +1,5 @@
 from _functools import reduce
-from _operator import or_
+from _operator import itemgetter as _ig, or_
 import gc
 
 gc.disable()
@@ -24,18 +24,28 @@ _TM = (
 )
 
 
+_SS48 = tuple(str(i).encode() for i in range(48))
+_SP48 = tuple(s + b" " for s in _SS48)
+
+
 def _build_edge_table(mn):
-    ss = tuple(str(i).encode() for i in range(mn))
-    sp = tuple(s + b" " for s in ss)
-    p = [1 << i for i in range(mn * mn)]
+    if mn <= 48:
+        ss = _SS48
+        sp = _SP48
+    else:
+        ss = tuple(str(i).encode() for i in range(mn))
+        sp = tuple(s + b" " for s in ss)
     tbl = {}
+    bu = 1
     for u in range(mn):
         su = sp[u]
-        ru = u * mn
+        ru = bu << (u + 1)
+        vbit = 1 << ((u + 1) * mn + u)
         for v in range(u + 1, mn):
-            val = p[ru + v] | p[v * mn + u]
-            tbl[su + ss[v]] = val
-            tbl[sp[v] + ss[u]] = val
+            tbl[su + ss[v]] = tbl[sp[v] + ss[u]] = ru | vbit
+            ru <<= 1
+            vbit <<= mn
+        bu <<= mn
     return tbl, tuple(i * mn for i in range(mn)), (1 << mn) - 1
 
 
@@ -320,7 +330,310 @@ def solve_graph(n, m, adj):
                             return
             col -= 1
 
-    expand(full, 0)
+    if k >= 24 and m * 50 >= mx * 39:
+        n_cnt = 0
+        abort = False
+        checked = False
+
+        def expand_g(p, depth, _a=adj1, _c=comp1):
+            nonlocal best, n_cnt, abort, checked
+            if not checked:
+                n_cnt += 1
+                if n_cnt == 48:
+                    checked = True
+                    sum_nd = 0
+                    for i in range(1, k + 1):
+                        sum_nd += _c[i].bit_count()
+                    mean_nd = sum_nd / k
+                    if mean_nd >= 2.0:
+                        hits = 0
+                        tot = 0
+                        lo = k - 12 if k > 12 else 0
+                        for i in range(k, lo, -1):
+                            cv = _c[i]
+                            dc = cv.bit_count()
+                            if dc >= 2:
+                                t = cv
+                                ch = 0
+                                while t:
+                                    lb = t & -t
+                                    t ^= lb
+                                    ch += (cv & _c[lb.bit_length()]).bit_count()
+                                hits += ch
+                                tot += dc * (dc - 1)
+                        if tot and (hits / tot) - (mean_nd / (k - 1)) >= 0.04:
+                            abort = True
+                            return
+            if depth and p.bit_count() <= 8:
+                bk8(depth, p)
+                return
+            kmin = best - depth
+            q = p
+            if kmin == 1:
+                c = q
+                while c:
+                    lb = c & -c
+                    q ^= lb
+                    c &= _c[lb.bit_length()]
+                if not q:
+                    return
+                best = depth + 2
+                kmin = 2
+                c = q
+                while c:
+                    lb = c & -c
+                    q ^= lb
+                    c &= _c[lb.bit_length()]
+                if not q:
+                    return
+            else:
+                for _ in range(kmin):
+                    c = q
+                    while c:
+                        lb = c & -c
+                        q ^= lb
+                        c &= _c[lb.bit_length()]
+                    if not q:
+                        return
+
+            nd = depth + 1
+            if not (q & (q - 1)):
+                np = (p ^ q) & _a[q.bit_length()]
+                if np & (np - 1):
+                    if nd + 2 > best:
+                        b1 = np & -np
+                        b2 = np ^ b1
+                        if not (b2 & (b2 - 1)):
+                            if _a[b1.bit_length()] & b2:
+                                best = nd + 2
+                        else:
+                            expand_g(np, nd)
+                    elif nd + np.bit_count() > best:
+                        expand_g(np, nd)
+                return
+
+            cls = []
+            while q:
+                c = q
+                cm = 0
+                while c:
+                    lb = c & -c
+                    cm |= lb
+                    c &= _c[lb.bit_length()]
+                q ^= cm
+                cls.append(cm)
+
+            av_p = p
+            col = kmin + len(cls)
+            while cls:
+                if depth + col <= best:
+                    return
+                cm = cls.pop()
+                av_p ^= cm
+                while cm:
+                    vb = cm & -cm
+                    cm ^= vb
+                    np = av_p & _a[vb.bit_length()]
+                    if np & (np - 1):
+                        if nd + 2 > best:
+                            b1 = np & -np
+                            b2 = np ^ b1
+                            if not (b2 & (b2 - 1)):
+                                if _a[b1.bit_length()] & b2:
+                                    best = nd + 2
+                                    if depth + col <= best:
+                                        return
+                            else:
+                                expand_g(np, nd)
+                                if abort or depth + col <= best:
+                                    return
+                        elif nd + np.bit_count() > best:
+                            expand_g(np, nd)
+                            if abort or depth + col <= best:
+                                return
+                col -= 1
+
+        expand_g(full, 0)
+        if abort:
+            bkt = [0] * k
+            cnd = [0] * k
+            max_nd = 0
+            for i in range(k):
+                nd_v = comp1[i + 1].bit_count()
+                cnd[i] = nd_v
+                bkt[nd_v] |= bits[i]
+                if nd_v > max_nd:
+                    max_nd = nd_v
+            rem = full
+            rem_cnt = k
+            sl = []
+            while rem:
+                while not bkt[max_nd]:
+                    max_nd -= 1
+                    if max_nd == 0:
+                        if rem_cnt > best:
+                            best = rem_cnt
+                            if best >= k:
+                                return forced + best
+                        t = rem
+                        while t:
+                            lb = t & -t
+                            t ^= lb
+                            sl.append(lb.bit_length() - 1)
+                        rem = 0
+                        break
+                if not rem:
+                    break
+                bm = bkt[max_nd]
+                vb = bm & -bm
+                bkt[max_nd] = bm ^ vb
+                v = vb.bit_length() - 1
+                rem ^= vb
+                rem_cnt -= 1
+                sl.append(v)
+                nb = comp1[v + 1] & rem
+                while nb:
+                    lb = nb & -nb
+                    nb ^= lb
+                    u = lb.bit_length() - 1
+                    du = cnd[u]
+                    bkt[du] ^= lb
+                    du -= 1
+                    cnd[u] = du
+                    bkt[du] |= lb
+            sl.reverse()
+            mt2 = 0
+            for i, o in enumerate(sl):
+                mt2 |= adj1[o + 1] << sh64[i]
+            for sh, msk in _TM:
+                t = ((mt2 >> sh) ^ mt2) & msk
+                mt2 ^= t ^ (t << sh)
+            adj2 = [0] + [(mt2 >> sh64[o]) & full for o in sl]
+            comp2 = [0] + [full ^ adj2[i + 1] ^ bits[i] for i in range(k)]
+
+            def bk8_2(r, p, _a=adj2):
+                nonlocal best
+                b1 = p & -p
+                a1 = p & _a[b1.bit_length()]
+                rem_b = p ^ a1
+                r2 = rem_b ^ b1
+                if r2:
+                    b2 = r2 & -r2
+                    a2 = p & _a[b2.bit_length()]
+                    if a2.bit_count() > a1.bit_count():
+                        rem_b = p ^ a2
+                nd_b = r + 1
+                while rem_b:
+                    if r + p.bit_count() <= best:
+                        return
+                    vb = rem_b & -rem_b
+                    rem_b ^= vb
+                    p ^= vb
+                    np = p & _a[vb.bit_length()]
+                    c = np.bit_count()
+                    if nd_b + c > best:
+                        if c == 1:
+                            best = nd_b + 1
+                        elif c == 2:
+                            x = np & -np
+                            if _a[x.bit_length()] & (np ^ x):
+                                best = nd_b + 2
+                            elif nd_b + 1 > best:
+                                best = nd_b + 1
+                        else:
+                            bk8_2(nd_b, np)
+
+            def expand2(p, depth, _a=adj2, _c=comp2):
+                nonlocal best
+                if depth and p.bit_count() <= 8:
+                    bk8_2(depth, p)
+                    return
+                kmin = best - depth
+                q = p
+                if kmin == 1:
+                    c = q
+                    while c:
+                        lb = c & -c
+                        q ^= lb
+                        c &= _c[lb.bit_length()]
+                    if not q:
+                        return
+                    best = depth + 2
+                    kmin = 2
+                    c = q
+                    while c:
+                        lb = c & -c
+                        q ^= lb
+                        c &= _c[lb.bit_length()]
+                    if not q:
+                        return
+                else:
+                    for _ in range(kmin):
+                        c = q
+                        while c:
+                            lb = c & -c
+                            q ^= lb
+                            c &= _c[lb.bit_length()]
+                        if not q:
+                            return
+                nd_b = depth + 1
+                if not (q & (q - 1)):
+                    np = (p ^ q) & _a[q.bit_length()]
+                    if np & (np - 1):
+                        if nd_b + 2 > best:
+                            b1 = np & -np
+                            b2 = np ^ b1
+                            if not (b2 & (b2 - 1)):
+                                if _a[b1.bit_length()] & b2:
+                                    best = nd_b + 2
+                            else:
+                                expand2(np, nd_b)
+                        elif nd_b + np.bit_count() > best:
+                            expand2(np, nd_b)
+                    return
+                cls = []
+                while q:
+                    c = q
+                    cm = 0
+                    while c:
+                        lb = c & -c
+                        cm |= lb
+                        c &= _c[lb.bit_length()]
+                    q ^= cm
+                    cls.append(cm)
+                av_p = p
+                col = kmin + len(cls)
+                while cls:
+                    if depth + col <= best:
+                        return
+                    cm = cls.pop()
+                    av_p ^= cm
+                    while cm:
+                        vb = cm & -cm
+                        cm ^= vb
+                        np = av_p & _a[vb.bit_length()]
+                        if np & (np - 1):
+                            if nd_b + 2 > best:
+                                b1 = np & -np
+                                b2 = np ^ b1
+                                if not (b2 & (b2 - 1)):
+                                    if _a[b1.bit_length()] & b2:
+                                        best = nd_b + 2
+                                        if depth + col <= best:
+                                            return
+                                else:
+                                    expand2(np, nd_b)
+                                    if depth + col <= best:
+                                        return
+                            elif nd_b + np.bit_count() > best:
+                                expand2(np, nd_b)
+                                if depth + col <= best:
+                                    return
+                    col -= 1
+
+            expand2(full, 0)
+    else:
+        expand(full, 0)
     return forced + best
 
 
@@ -351,11 +664,12 @@ def solve_batch(raw):
             pos = end
         return ("\n".join(out) + "\n").encode("ascii")
 
-    lines = raw.split(b"\n")
+    lines = raw.splitlines()
     g = int(lines[0])
     pos = 1
     hdrs = []
     max_n = 0
+    tot_m = 0
     for _ in range(g):
         ns, ms = lines[pos].split()
         n = int(ns)
@@ -364,13 +678,15 @@ def solve_batch(raw):
         end = pos + m
         mx = n * (n - 1) >> 1
         hdrs.append((n, m, mx, pos, end))
-        if m >= 38 and m < mx - 1 and n > max_n:
-            max_n = n
+        if m >= 38 and m < mx - 1:
+            if n > max_n:
+                max_n = n
+            tot_m += m
         pos = end
 
-    if max_n:
+    use_tbl = max_n and tot_m >= 2000
+    if use_tbl:
         tbl, sh, msk = _build_edge_table(max_n)
-        get = tbl.__getitem__
 
     out = []
     for n, m, mx, s_i, e_i in hdrs:
@@ -378,7 +694,7 @@ def solve_batch(raw):
             out.append("1" if m == 0 else "2")
         elif m >= mx - 1:
             out.append(str(n if m == mx else n - 1))
-        elif m < 38:
+        elif m < 38 or not use_tbl:
             adj = [0] * n
             for ln in lines[s_i:e_i]:
                 us, vs = ln.split()
@@ -388,7 +704,7 @@ def solve_batch(raw):
                 adj[v] |= bits[u]
             out.append(str(solve_graph(n, m, adj)))
         else:
-            mat = reduce(or_, map(get, lines[s_i:e_i]))
+            mat = reduce(or_, _ig(*lines[s_i:e_i])(tbl))
             adj = [(mat >> s) & msk for s in sh[:n]]
             out.append(str(solve_graph(n, m, adj)))
     return ("\n".join(out) + "\n").encode("ascii")
